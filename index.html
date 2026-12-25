@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="night">
+<head>
+<meta charset="utf-8">
+<title>Neon Coast</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Neon Coast">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1b1036">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Yellowtail&display=swap">
+<link rel="stylesheet" crossorigin="anonymous" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="ring" aria-hidden="true"></div>
+<div id="map"></div>
+<div id="north" aria-hidden="true"><b>N</b></div>
+
+<header id="top">
+  <form id="search" role="search">
+    <svg viewBox="0 0 24 24"><circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/></svg>
+    <input id="q" type="search" placeholder="Where to?" aria-label="Search for a place" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+    <button type="button" id="clear" aria-label="Close search" hidden><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </form>
+  <ul id="results" hidden></ul>
+</header>
+
+<nav id="tools">
+  <button id="btn-theme" aria-label="Switch between night and sunset colours"><svg viewBox="0 0 24 24"><path d="M3 18h18M6 14a6 6 0 0 1 12 0M12 3v2M4 7l1.500 1.500M20 7l-1.500 1.500"/></svg></button>
+  <button id="btn-radar" aria-label="Radar mode" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7l4 9-4-2-4 2z"/></svg></button>
+  <button id="btn-locate" aria-label="Go to my location" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+</nav>
+
+<section id="hud">
+  <div id="where"><div id="zone"></div><div id="street"></div></div>
+  <button id="speed" aria-label="Speed. Tap to switch units"><b id="speed-n">–</b><span id="speed-u"></span></button>
+  <article id="card" hidden>
+    <div id="card-head">
+      <div><h2 id="card-name"></h2><p id="card-sub"></p></div>
+      <button id="card-save" aria-label="Save this place" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 3l2.700 5.800 6.300.800-4.600 4.400 1.200 6.300-5.600-3.100-5.600 3.100L7.600 14 3 9.600l6.300-.800z"/></svg></button>
+      <button id="card-close" aria-label="Remove waypoint"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <p id="card-trip"></p>
+    <a id="card-go" target="_blank" rel="noopener">Navigate in Google Maps</a>
+  </article>
+  <footer id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://openmaptiles.org" target="_blank" rel="noopener">OpenMapTiles</a> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a></footer>
+</section>
+<div id="toast" role="status" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js" crossorigin="anonymous" integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
