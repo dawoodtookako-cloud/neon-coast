@@ -30,6 +30,7 @@
     <button type="button" id="clear" aria-label="Close search" hidden><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </form>
   <ul id="results" hidden></ul>
+  <div id="banner" hidden><div id="turn-icon"></div><div id="turn-body"><b id="turn-dist"></b><p id="turn-text"></p></div><span id="turn-then" hidden></span></div>
 </header>
 
 <nav id="tools">
@@ -48,7 +49,9 @@
       <button id="card-close" aria-label="Remove waypoint"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <p id="card-trip"></p>
-    <a id="card-go" target="_blank" rel="noopener">Navigate in Google Maps</a>
+    <button id="card-start">Start</button>
+    <a id="card-go" target="_blank" rel="noopener">Open in Google Maps for live traffic</a>
+    <div id="nav-actions"><button id="nav-voice" aria-pressed="true">Voice on</button><button id="nav-end">End</button></div>
   </article>
   <footer id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a> · <a href="https://openmaptiles.org" target="_blank" rel="noopener">OpenMapTiles</a> · <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a></footer>
 </section>

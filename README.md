@@ -16,7 +16,8 @@ A neon, Vice City-inspired map for iPhone. It is a static web app: no build step
 - **Radar button**: round, tilted map that turns with you and keeps the screen on.
 - **Sun button**: switch between night and sunset colours.
 - **Tap the speed** to switch mph and km/h.
-- **Navigate in Google Maps** hands the destination over for spoken directions.
+- **Start** gives spoken turn-by-turn driving directions and reroutes if you leave the route. Keep the app open: iPhone pauses it when the screen locks or you switch apps.
+- **Open in Google Maps** hands the destination over if you want live traffic.
 
 ## Change the look
 
@@ -25,6 +26,6 @@ Colours are in `THEMES` at the top of `style.js`; map icons are in `BLIPS` below
 ## Services and privacy
 
 - Map: OpenFreeMap. Search and place names: Photon. Routes: the OSRM demo server. All are free public services with no uptime guarantee, meant for light personal use.
-- Your location goes to OSRM when a route is drawn. Photon receives your search text, the rough map position, and the exact spot of any pin you drop by holding the map.
+- Your location goes to OSRM when a route is drawn or redrawn. Photon receives your search text, the rough map position, and the exact spot of any pin you drop by holding the map.
 - Saved places stay in the browser on your phone.
-- Routes are for driving and do not include live traffic.
+- Routes are for driving and do not include live traffic. Directions can be wrong or out of date: follow road signs.

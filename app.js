@@ -1,4 +1,5 @@
 import { buildStyle, drawBlip } from './style.js';
+import { metres, bearing, readRoute, timeLeft, instruction, icon, sayDistance } from './nav.js';
 
 const $ = id => document.getElementById(id);
 const store = {
@@ -12,6 +13,7 @@ const S = {
   miles: store.get('miles', /-(US|GB)$/.test(navigator.language)),
   saved: store.get('saved', []),
   me: null, compass: null, follow: false, radar: false,
+  voice: store.get('voice', true), nav: false, wantNav: false, snap: null,
   dest: null, route: null, routeData: EMPTY
 };
 root.dataset.theme = S.theme;
@@ -40,10 +42,6 @@ function toast(msg, ms = 4200) {
   if (ms) toastTimer = setTimeout(() => { $('toast').hidden = true; }, ms);
 }
 const rad = d => d * Math.PI / 180;
-function metres(a, b) {
-  const x = rad(b[0] - a[0]) * Math.cos(rad((a[1] + b[1]) / 2)), y = rad(b[1] - a[1]);
-  return Math.hypot(x, y) * 6371000;
-}
 function distance(m) {
   if (S.miles) return m < 160 ? `${Math.round(m * 3.281 / 10) * 10} ft` : `${(m / 1609.34).toFixed(m < 16000 ? 1 : 0)} mi`;
   return m < 950 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`;
@@ -90,13 +88,13 @@ function listenCompass() {
 function onLocationError(e) {
   if (e.code === 1) {
     navigator.geolocation.clearWatch(watching); watching = null;
-    setFollow(false);
+    setFollow(false); S.wantNav = false; showTrip();
     toast('Location is off. Allow it for this app in iPhone Settings, then try again.', 6000);
   } else if (!S.me) toast('No location signal yet. Still trying…');
 }
 function onPosition({ coords: c }) {
   const first = !S.me;
-  S.me = { at: [c.longitude, c.latitude], speed: c.speed ?? null, course: c.speed > 1.5 && c.heading != null && !isNaN(c.heading) ? c.heading : null };
+  S.me = { at: [c.longitude, c.latitude], speed: c.speed ?? null, accuracy: c.accuracy || 10, course: c.speed > 1.5 && c.heading != null && !isNaN(c.heading) ? c.heading : null };
   if (first) {
     $('toast').hidden = true;
     root.classList.add('live');
@@ -122,17 +120,19 @@ for (const t of ['touchstart', 'touchend', 'touchcancel'])
   canvas.addEventListener(t, e => { touching = e.touches.length; }, { passive: true });
 let lastFrame = performance.now();
 function frame(now) {
-  const k = 1 - Math.exp(-(now - lastFrame) / 220); lastFrame = now;
+  const k = 1 - Math.exp(-(now - lastFrame) / (S.nav ? 420 : 220)); lastFrame = now;
   if (S.me) {
-    const goal = S.me.course ?? S.compass ?? cam.heading;
+    const target = S.snap ?? S.me.at;
+    // In a car the compass is unreliable, so hold to the road when stopped
+    const goal = S.me.course ?? (S.nav ? S.roadBearing : S.compass) ?? cam.heading;
     const turn = ((goal - cam.heading + 540) % 360) - 180;
-    const far = metres(cam.at, S.me.at);
+    const far = metres(cam.at, target);
     if (far > 0.05 || Math.abs(turn) > 0.2) {
-      cam.at = far > 2000 ? [...S.me.at] : cam.at.map((v, i) => v + (S.me.at[i] - v) * k);
+      cam.at = far > 2000 ? [...target] : cam.at.map((v, i) => v + (target[i] - v) * k);
       cam.heading = (cam.heading + turn * k + 360) % 360;
       meMarker.setLngLat(cam.at).setRotation(cam.heading);
       if (S.follow && !touching && !map.isEasing() && !map.isZooming())
-        map.jumpTo(S.radar ? { center: cam.at, bearing: cam.heading } : { center: cam.at });
+        map.jumpTo(S.radar || S.nav ? { center: cam.at, bearing: cam.heading } : { center: cam.at });
     }
   }
   requestAnimationFrame(frame);
@@ -147,30 +147,37 @@ map.on('dragstart', () => setFollow(false));
 $('btn-locate').onclick = () => {
   setFollow(true);
   startLocation();
-  if (S.me) map.easeTo({ center: S.me.at, zoom: Math.max(map.getZoom(), 15.5), duration: 700 });
+  if (S.me) S.nav || S.radar ? aim() : map.easeTo({ center: S.me.at, zoom: Math.max(map.getZoom(), 15.5), duration: 700 });
 };
+
+// Point the camera for the current mode; when navigating, sit low on screen to show more road ahead
+function aim() {
+  const turning = S.nav || S.radar;
+  map.easeTo({
+    center: cam.at ?? map.getCenter(), duration: 700,
+    zoom: S.nav ? 16.8 : S.radar ? 16.3 : 15, pitch: S.nav && !S.radar ? 55 : S.radar ? 45 : 0,
+    bearing: turning && S.me ? cam.heading : 0,
+    padding: { left: 0, right: 0, bottom: 0, top: S.nav && !S.radar ? Math.round(innerHeight * 0.22) : 0 }
+  });
+}
 
 /* ---------- radar mode ---------- */
 let lock = null;
 async function keepAwake() {
-  try { if (S.radar && document.visibilityState === 'visible') lock = await navigator.wakeLock?.request('screen'); } catch { /* not supported */ }
+  try { if ((S.radar || S.nav) && document.visibilityState === 'visible') lock = await navigator.wakeLock?.request('screen'); } catch { /* not supported */ }
 }
+const letSleep = () => { lock?.release?.().catch(() => {}); lock = null; };
 document.addEventListener('visibilitychange', keepAwake);
 $('btn-radar').onclick = () => {
   S.radar = !S.radar;
   root.classList.toggle('radar', S.radar);
   $('btn-radar').setAttribute('aria-pressed', S.radar);
   map.resize();
-  if (S.radar) {
-    if (S.me) setFollow(true); else { setFollow(true); startLocation(); }
-    map.touchZoomRotate.enable({ around: 'center' });
-    map.easeTo({ center: S.me?.at ?? map.getCenter(), zoom: 16.3, pitch: 45, bearing: S.me ? cam.heading : map.getBearing(), duration: 600 });
-    keepAwake();
-  } else {
-    map.touchZoomRotate.enable();
-    map.easeTo({ pitch: 0, bearing: 0, zoom: 15, duration: 600 });
-    lock?.release?.().catch(() => {}); lock = null;
-  }
+  if (S.radar || S.nav) setFollow(true);
+  if (S.radar && !S.me) startLocation();
+  S.radar ? map.touchZoomRotate.enable({ around: 'center' }) : map.touchZoomRotate.enable();
+  aim();
+  S.radar || S.nav ? keepAwake() : letSleep();
 };
 const spinNorth = () => { $('north').style.transform = `rotate(${-map.getBearing()}deg)`; $('north').firstElementChild.style.transform = `rotate(${map.getBearing()}deg)`; };
 map.on('rotate', spinNorth);
@@ -214,7 +221,7 @@ function showWhere() {
 let lastWhere = 0;
 map.on('idle', showWhere);
 map.on('move', () => { const n = Date.now(); if (n - lastWhere > 1500) { lastWhere = n; showWhere(); } });
-map.on('moveend', () => { if (!S.radar) store.set('view', { center: map.getCenter().toArray(), zoom: map.getZoom() }); });
+map.on('moveend', () => { if (!S.radar && !S.nav) store.set('view', { center: map.getCenter().toArray(), zoom: map.getZoom() }); });
 
 /* ---------- waypoint and route ---------- */
 // Nearest point on a line: how far off it we are, and how much of the line is left
@@ -235,53 +242,154 @@ function drawRoute(line) {
   map.getSource('route')?.setData(S.routeData);
 }
 let routeCall;
-async function getRoute(fit = true) {
+async function fetchRoute(signal, course) {
+  // Telling the router which way we face avoids pointless U-turns
+  const facing = course == null ? '' : `&bearings=${Math.round(course) % 360},60;`;
+  const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${S.me.at.join(',')};${S.dest.at.join(',')}?overview=false&steps=true&geometries=geojson${facing}`, signal);
+  // The router snaps to the nearest road, even across an ocean: reject those
+  if (j.waypoints.some(p => p.distance > 3000)) throw new Error('no road nearby');
+  return readRoute(j.routes[0]);
+}
+async function getRoute(reroute = false) {
   routeCall?.abort();
   if (!S.dest) return;
   if (!S.me) { showTrip(); return; }
   const call = routeCall = new AbortController();
   S.lastRoute = Date.now();
-  if (fit) $('card-trip').textContent = 'Plotting a route…';
+  if (!reroute) $('card-trip').textContent = 'Plotting a route…';
   try {
-    const j = await getJSON(`https://router.project-osrm.org/route/v1/driving/${S.me.at.join(',')};${S.dest.at.join(',')}?overview=full&geometries=geojson`, call.signal);
-    // The router snaps to the nearest road, even across an ocean: reject those
-    if (j.waypoints.some(p => p.distance > 3000)) throw new Error('no road nearby');
-    const r = j.routes[0];
-    S.route = { line: r.geometry.coordinates, total: r.distance, time: r.duration, left: r.distance };
-    drawRoute(S.route.line);
+    let r;
+    try { r = await fetchRoute(call.signal, S.nav ? S.me.course : null); }
+    catch (e) { if (e.name === 'AbortError' || !S.nav || S.me.course == null) throw e; r = await fetchRoute(call.signal); }
+    if (routeCall !== call || !S.dest) return;
+    S.route = r; S.off = 0;
+    drawRoute(r.line);
     showTrip();
-    if (fit && !S.radar) {
+    if (S.wantNav) return beginNav();
+    if (S.nav) { trackRoute(); return; }
+    if (!reroute && !S.radar) {
       setFollow(false);
-      const b = S.route.line.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(S.me.at, S.me.at)).extend(S.dest.at);
+      const b = r.line.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(S.me.at, S.me.at)).extend(S.dest.at);
       map.fitBounds(b, { padding: { top: 150, left: 50, right: 80, bottom: $('hud').offsetHeight - 30 }, maxZoom: 16, duration: 900 });
     }
   } catch (e) {
-    if (e.name === 'AbortError' || !fit) return;
-    S.route = null; drawRoute(null);
+    if (e.name === 'AbortError') return;
+    if (reroute) { if (S.nav) toast('Could not reroute. Trying again…'); return; }
+    S.wantNav = false; S.route = null; drawRoute(null); showTrip();
     $('card-trip').textContent = 'No driving route found. Google Maps may still have one.';
   }
 }
+// Look just ahead first, so a route that crosses itself does not skip forward
+function findOnRoute(r) {
+  let end = r.i + 1;
+  while (end < r.line.length - 1 && r.cum[end] < r.along + 400) end++;
+  const near = toLine(S.me.at, r.line.slice(r.i, end + 1));
+  const hit = near.off <= 45 ? near : toLine(S.me.at, r.line.slice(r.i));
+  return { ...hit, i: hit.i + r.i };
+}
 function trackRoute() {
-  if (!S.route || !S.dest) return;
-  if (metres(S.me.at, S.dest.at) < 35) { toast(`Arrived: ${S.dest.name}`); clearDest(); return; }
-  const n = toLine(S.me.at, S.route.line);
-  if (n.off > 70) { if (Date.now() - S.lastRoute > 20000) getRoute(false); return; }
-  const rest = [n.at, ...S.route.line.slice(n.i + 1)];
-  S.route.left = rest.reduce((s, c, i) => i ? s + metres(rest[i - 1], c) : 0, 0);
-  drawRoute(rest);
+  const r = S.route;
+  if (!r || !S.dest) return;
+  const n = findOnRoute(r), limit = Math.max(45, Math.min(120, S.me.accuracy * 1.5));
+  if (n.off > limit) {
+    S.snap = null; S.off = (S.off || 0) + 1;
+    if (S.off >= 2 && Date.now() - S.lastRoute > 8000) {
+      if (S.nav) { $('turn-text').textContent = 'Rerouting…'; $('turn-then').hidden = true; }
+      getRoute(true);
+    }
+    return;
+  }
+  S.off = 0;
+  r.i = n.i; r.along = Math.max(r.along, r.cum[n.i] + metres(r.line[n.i], n.at)); r.left = r.total - r.along;
+  S.snap = S.nav && n.off < 25 ? n.at : null;
+  S.roadBearing = bearing(r.line[n.i], r.line[n.i + 1]);
+  if (metres(S.me.at, S.dest.at) < 30 || r.left < 20) return arrive();
+  drawRoute([n.at, ...r.line.slice(n.i + 1)]);
   showTrip();
+  if (S.nav) guide();
+}
+function arrive() {
+  const where = S.dest.name, talk = S.nav;
+  clearDest();
+  toast(`Arrived: ${where}`, 8000);
+  if (talk) say(`You have arrived at ${where}`);
 }
 function showTrip() {
   if (!S.dest) return;
+  $('card-start').textContent = S.wantNav ? 'Starting…' : 'Start';
+  $('card-start').hidden = !!S.me && !S.route;
   if (S.route) {
-    const time = S.route.time * S.route.left / (S.route.total || 1);
+    const time = timeLeft(S.route);
     const eta = new Date(Date.now() + time * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     $('card-trip').textContent = `${duration(time)} · ${distance(S.route.left)} · arrive ${eta}`;
-  } else $('card-trip').textContent = 'Tap the locate button to see a route from you.';
+  } else if (!S.me) $('card-trip').textContent = 'Tap Start to use your location.';
 }
+
+/* ---------- turn-by-turn ---------- */
+const lang = /^en/i.test(navigator.language) ? navigator.language : 'en-US';
+function say(text) {
+  if (!S.voice || !window.speechSynthesis) return;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(text), { lang }));
+}
+const lower = t => t[0].toLowerCase() + t.slice(1);
+function guide() {
+  const r = S.route, k = r.turns.findIndex(t => t.at > r.along + 3);
+  if (k < 0) return;
+  const turn = r.turns[k], next = r.turns[k + 1], gap = turn.at - r.along, v = S.me.speed || 0;
+  const text = instruction(turn, S.dest.name);
+  const soon = next && next.type !== 'arrive' && next.at - turn.at < 130 ? next : null;
+  $('turn-icon').innerHTML = icon(turn);
+  $('turn-dist').textContent = distance(gap);
+  $('turn-text').textContent = text;
+  $('turn-then').hidden = !soon;
+  if (soon) $('turn-then').innerHTML = 'then ' + icon(soon);
+  const near = Math.max(40, v * 5), early = Math.max(300, v * 28);
+  if (gap <= near) {
+    if (turn.said !== 2) { turn.said = 2; say(text + (soon ? `, then ${lower(instruction(soon, S.dest.name))}` : '')); }
+  } else if (gap <= early) {
+    if (!turn.said) { turn.said = 1; say(`In ${sayDistance(gap, S.miles)}, ${lower(text)}`); }
+  } else if (!turn.told && gap > early * 1.5) { turn.told = true; say(`Continue for ${sayDistance(gap, S.miles)}`); }
+}
+function beginNav() {
+  S.wantNav = false; S.nav = true;
+  root.classList.add('nav');
+  $('banner').hidden = false;
+  closeSearch(); setFollow(true); keepAwake();
+  if (S.radar) map.resize();
+  trackRoute();
+  if (S.nav) aim();
+}
+function endNav() {
+  S.wantNav = false;
+  if (!S.nav) return;
+  S.nav = false; S.snap = null;
+  root.classList.remove('nav');
+  $('banner').hidden = true;
+  window.speechSynthesis?.cancel();
+  if (S.radar) map.resize(); else letSleep();
+  aim(); showTrip();
+}
+$('card-start').onclick = () => {
+  // iOS only allows speech later if something is spoken during a tap
+  if (window.speechSynthesis) speechSynthesis.speak(Object.assign(new SpeechSynthesisUtterance(' '), { volume: 0 }));
+  if (S.me && S.route) return beginNav();
+  S.wantNav = true; showTrip(); startLocation();
+};
+$('nav-end').onclick = endNav;
+function showVoice() {
+  $('nav-voice').setAttribute('aria-pressed', S.voice);
+  $('nav-voice').textContent = S.voice ? 'Voice on' : 'Voice off';
+}
+$('nav-voice').onclick = () => {
+  S.voice = !S.voice; store.set('voice', S.voice); showVoice();
+  if (S.voice) say('Voice on'); else window.speechSynthesis?.cancel();
+};
+showVoice();
 const key = p => p.at.map(n => n.toFixed(5)).join();
 const isSaved = p => S.saved.some(s => key(s) === key(p));
 function setDest(d, fly) {
+  endNav();
   S.dest = d; S.route = null; drawRoute(null);
   pin.setLngLat(d.at).addTo(map);
   root.classList.add('trip');
@@ -298,6 +406,7 @@ function showCard() {
   $('card-save').setAttribute('aria-pressed', isSaved(S.dest));
 }
 function clearDest() {
+  endNav();
   routeCall?.abort();
   S.dest = S.route = null; drawRoute(null); pin.remove();
   $('card').hidden = true; root.classList.remove('trip');
@@ -334,15 +443,16 @@ let hold;
 const stopHold = () => clearTimeout(hold);
 map.on('touchstart', e => {
   stopHold();
-  if (e.originalEvent.touches.length === 1) hold = setTimeout(() => dropPin(e.lngLat), 550);
+  if (e.originalEvent.touches.length === 1 && !S.nav) hold = setTimeout(() => dropPin(e.lngLat), 550);
 });
 let holdFrom;
 map.on('touchstart', e => { holdFrom = e.point; });
 map.on('touchmove', e => { if (holdFrom && e.point.dist(holdFrom) > 8) stopHold(); });
 for (const t of ['touchend', 'touchcancel', 'dragstart', 'zoomstart']) map.on(t, stopHold);
-map.on('contextmenu', e => { stopHold(); if (!e.originalEvent.sourceCapabilities?.firesTouchEvents) dropPin(e.lngLat); });
+map.on('contextmenu', e => { stopHold(); if (!S.nav && !e.originalEvent.sourceCapabilities?.firesTouchEvents) dropPin(e.lngLat); });
 map.on('click', e => {
   if (!$('results').hidden) return closeSearch();
+  if (S.nav) return; // no accidental destination changes while driving
   const r = 12, f = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['poi', 'airport'] })[0];
   if (f) setDest({ at: f.geometry.coordinates.slice(0, 2), name: f.properties['name:latin'] || f.properties.name, sub: (f.properties.subclass || 'airport').replaceAll('_', ' ') });
 });
